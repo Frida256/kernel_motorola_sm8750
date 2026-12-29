@@ -30,6 +30,7 @@ CLEAN=false
 CONFIG_ONLY=false
 PACKAGE=true
 KSU=false
+SUSFS=false
 
 # Colours
 RED='\033[0;31m'
@@ -70,16 +71,23 @@ while (( $# )); do
             echo "  --clean        Clean build"
             echo "  --config-only  Generate and verify configuration"
             echo "  --no-zip       Compile without packaging"
-            echo "  --ksu          Enable BakaSU"
+            echo "  --ksu          Enable BakaSU + SUSFS"
+            echo "  --ksu-only     Enable BakaSU without SUSFS"
             echo "  --jobs N       Set compilation threads"
             exit 0
             ;;
         --ksu)
             KSU=true
+            SUSFS=true
+            shift
+            ;;
+        --ksu-only)
+            KSU=true
+            SUSFS=false
             shift
             ;;
         --susfs)
-            die "SUSFS is not integrated yet"
+            die "Use --ksu to enable BakaSU + SUSFS"
             ;;
         *)
             die "Unknown option: $1"
@@ -230,7 +238,17 @@ scripts/kconfig/merge_config.sh \
     "${FRAGMENTS[@]}"
 
 # Select kernel build variant
-if "$KSU"; then
+if "$SUSFS"; then
+    echo -e "${BLUE}Enabling BakaSU + SUSFS${NC}"
+
+    scripts/config --file "$OUT/.config" \
+        --enable KSU \
+        --disable KSU_TRACEPOINT_HOOK \
+        --disable KSU_MANUAL_HOOK \
+        --enable KSU_SUSFS \
+        --disable KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS
+
+elif "$KSU"; then
     echo -e "${BLUE}Enabling BakaSU tracepoint support${NC}"
 
     scripts/config --file "$OUT/.config" \
@@ -239,23 +257,43 @@ if "$KSU"; then
         --disable KSU_MANUAL_HOOK \
         --disable KSU_SUSFS
 else
-    echo -e "${BLUE}Building vanilla kernel${NC}"
+    echo -e "${BLUE}Building Equinox vanilla kernel${NC}"
 
     scripts/config --file "$OUT/.config" --disable KSU
 fi
 
 make "${MAKE_ARGS[@]}" olddefconfig
 
-# Verify selected root configuration
+# Verify selected build variant
 if "$KSU"; then
     grep -Fxq 'CONFIG_KSU=y' "$OUT/.config" ||
         die "BakaSU was not enabled"
 
-    grep -Fxq 'CONFIG_KSU_TRACEPOINT_HOOK=y' "$OUT/.config" ||
-        die "BakaSU tracepoint hook was not enabled"
+    if "$SUSFS"; then
+        grep -Fxq 'CONFIG_KSU_SUSFS=y' "$OUT/.config" ||
+            die "SUSFS was not enabled"
 
-    if grep -Eq '^CONFIG_KSU_(SUSFS|MANUAL_HOOK)=y$' "$OUT/.config"; then
-        die "Unexpected BakaSU hooking method"
+        if grep -Eq '^CONFIG_KSU_(TRACEPOINT_HOOK|MANUAL_HOOK)=y$' "$OUT/.config"; then
+            die "Unexpected BakaSU hook selected"
+        fi
+
+        grep -Fxq '# CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS is not set' \
+            "$OUT/.config" ||
+            die "Unexpected compile-time symbol hiding"
+
+        for feature in SUS_PATH SUS_MOUNT SUS_KSTAT SPOOF_UNAME \
+                       ENABLE_LOG SPOOF_CMDLINE_OR_BOOTCONFIG \
+                       OPEN_REDIRECT SUS_MAP PRIORITY_UID_FILTER; do
+            grep -Fxq "CONFIG_KSU_SUSFS_${feature}=y" "$OUT/.config" ||
+                die "Missing SUSFS feature: $feature"
+        done
+    else
+        grep -Fxq 'CONFIG_KSU_TRACEPOINT_HOOK=y' "$OUT/.config" ||
+            die "BakaSU tracepoint hook was not enabled"
+
+        if grep -Eq '^CONFIG_KSU_(SUSFS|MANUAL_HOOK)=y$' "$OUT/.config"; then
+            die "Unexpected BakaSU hook selected"
+        fi
     fi
 else
     grep -Fxq '# CONFIG_KSU is not set' "$OUT/.config" ||
@@ -315,6 +353,12 @@ if [[ -f "$BASELINE_DIR/config" ]]; then
     # Permit the Equinox kernel branding
     sed -i -E '/^[[:space:]]*LOCALVERSION "-4k" -> "-4k-Equinox"$/d' \
         "$OUT/config.effective.diff"
+
+    if "$SUSFS"; then
+        sed -i -E \
+            '/^\+KSU_SUSFS_(SUS_PATH|SUS_MOUNT|SUS_KSTAT|SPOOF_UNAME|ENABLE_LOG|SPOOF_CMDLINE_OR_BOOTCONFIG|OPEN_REDIRECT|SUS_MAP|PRIORITY_UID_FILTER) y$/d; /^\+KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS n$/d' \
+            "$OUT/config.effective.diff"
+    fi
 
     if [[ -s "$OUT/config.effective.diff" ]]; then
         cat "$OUT/config.effective.diff"
@@ -505,7 +549,9 @@ if "$PACKAGE"; then
     echo -e "${BLUE}Generating AnyKernel3 ZIP...${NC}"
     BUILD_VARIANT=Vanilla
 
-    if "$KSU"; then
+    if "$SUSFS"; then
+        BUILD_VARIANT=BakaSU-SUSFS
+    elif "$KSU"; then
         BUILD_VARIANT=BakaSU
     fi
 
