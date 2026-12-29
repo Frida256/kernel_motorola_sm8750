@@ -411,7 +411,7 @@ IMG_CHECK
     cp "$image" "$stage/Image"
 
     version="$(make -s -C "$KERNEL_DIR" kernelversion)"
-    zip_path="$OUT/Roadstr-${version}-${variant}-$(date +%Y%m%d-%H%M%S).zip"
+    zip_path="$OUT/Equinox-Roadstr-${version}-${variant}-$(date +%Y%m%d-%H%M%S).zip"
 
     [[ ! -e "$zip_path" ]] ||
         die "ZIP already exists"
