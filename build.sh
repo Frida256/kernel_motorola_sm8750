@@ -267,7 +267,7 @@ for setting in \
     'CONFIG_CLANG_VERSION=220002' \
     'CONFIG_LLD_VERSION=220002' \
     'CONFIG_PAHOLE_VERSION=125' \
-    'CONFIG_LOCALVERSION="-4k"' \
+    'CONFIG_LOCALVERSION="-4k-Equinox"' \
     'CONFIG_ARM64_4K_PAGES=y' \
     'CONFIG_LTO_NONE=y' \
     'CONFIG_MODULES=y' \
@@ -311,6 +311,10 @@ if [[ -f "$BASELINE_DIR/config" ]]; then
     fi
 
     mv "$OUT/config.checked.diff" "$OUT/config.effective.diff"
+
+    # Permit the Equinox kernel branding
+    sed -i -E '/^[[:space:]]*LOCALVERSION "-4k" -> "-4k-Equinox"$/d' \
+        "$OUT/config.effective.diff"
 
     if [[ -s "$OUT/config.effective.diff" ]]; then
         cat "$OUT/config.effective.diff"
