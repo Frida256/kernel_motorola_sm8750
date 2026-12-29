@@ -157,7 +157,18 @@ chmod +x "$STAGE/anykernel.sh"
 KERNEL_VERSION="$(make -s -C "$KERNEL_DIR" kernelversion)"
 DATE="$(date +%Y%m%d-%H%M%S)"
 
-ZIP_NAME="Roadstr-${KERNEL_VERSION}-Vanilla-${DATE}.zip"
+KERNEL_VARIANT="${KERNEL_VARIANT:-Vanilla}"
+
+case "$KERNEL_VARIANT" in
+    Vanilla|BakaSU)
+        ;;
+    *)
+        echo "ERROR: Invalid kernel variant: $KERNEL_VARIANT" >&2
+        exit 1
+        ;;
+esac
+
+ZIP_NAME="Roadstr-${KERNEL_VERSION}-${KERNEL_VARIANT}-${DATE}.zip"
 ZIP_PATH="$OUT_DIR/$ZIP_NAME"
 
 # Create flashable ZIP

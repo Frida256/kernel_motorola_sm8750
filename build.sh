@@ -29,6 +29,7 @@ JOBS="$(nproc)"
 CLEAN=false
 CONFIG_ONLY=false
 PACKAGE=true
+KSU=false
 
 # Colours
 RED='\033[0;31m'
@@ -69,11 +70,16 @@ while (( $# )); do
             echo "  --clean        Clean build"
             echo "  --config-only  Generate and verify configuration"
             echo "  --no-zip       Compile without packaging"
+            echo "  --ksu          Enable BakaSU"
             echo "  --jobs N       Set compilation threads"
             exit 0
             ;;
-        --ksu|--susfs)
-            die "Root support is not integrated yet"
+        --ksu)
+            KSU=true
+            shift
+            ;;
+        --susfs)
+            die "SUSFS is not integrated yet"
             ;;
         *)
             die "Unknown option: $1"
@@ -144,6 +150,24 @@ fetch_tools() {
         die "Tool revision mismatch: $dir"
 }
 
+# Initialize pinned BakaSU source
+echo -e "${BLUE}===== SETTING UP BAKASU =====${NC}"
+
+git submodule update --init --checkout -- KernelSU
+
+BAKASU_REF=$(git ls-files --stage -- KernelSU | awk '{print $2}')
+
+[[ "$(git -C KernelSU rev-parse HEAD)" == "$BAKASU_REF" ]] ||
+    die "BakaSU revision mismatch"
+
+[[ -z "$(git -C KernelSU status --porcelain)" ]] ||
+    die "BakaSU submodule has local changes"
+
+[[ -f drivers/kernelsu/Kconfig ]] ||
+    die "BakaSU driver integration missing"
+
+echo "BakaSU revision: $BAKASU_REF"
+
 # Download toolchains
 echo -e "${BLUE}===== SETTING UP TOOLCHAINS =====${NC}"
 
@@ -205,7 +229,38 @@ scripts/kconfig/merge_config.sh \
     "$OUT/.config" \
     "${FRAGMENTS[@]}"
 
+# Select kernel build variant
+if "$KSU"; then
+    echo -e "${BLUE}Enabling BakaSU tracepoint support${NC}"
+
+    scripts/config --file "$OUT/.config" \
+        --enable KSU \
+        --enable KSU_TRACEPOINT_HOOK \
+        --disable KSU_MANUAL_HOOK \
+        --disable KSU_SUSFS
+else
+    echo -e "${BLUE}Building vanilla kernel${NC}"
+
+    scripts/config --file "$OUT/.config" --disable KSU
+fi
+
 make "${MAKE_ARGS[@]}" olddefconfig
+
+# Verify selected root configuration
+if "$KSU"; then
+    grep -Fxq 'CONFIG_KSU=y' "$OUT/.config" ||
+        die "BakaSU was not enabled"
+
+    grep -Fxq 'CONFIG_KSU_TRACEPOINT_HOOK=y' "$OUT/.config" ||
+        die "BakaSU tracepoint hook was not enabled"
+
+    if grep -Eq '^CONFIG_KSU_(SUSFS|MANUAL_HOOK)=y$' "$OUT/.config"; then
+        die "Unexpected BakaSU hooking method"
+    fi
+else
+    grep -Fxq '# CONFIG_KSU is not set' "$OUT/.config" ||
+        die "BakaSU must remain disabled in vanilla builds"
+fi
 
 # Verify critical configuration
 for setting in \
@@ -247,12 +302,22 @@ if [[ -f "$BASELINE_DIR/config" ]]; then
         cp "$OUT/config.diff" "$OUT/config.effective.diff"
     fi
 
+    if "$KSU"; then
+        sed -E '/^\+(KSU|KSU_DEBUG|KSU_FULL_NAME_FORMAT|KSU_DISABLE_MANAGER|KSU_DISABLE_POLICY|KSU_X86_PATCH_SYSCALL_DISPATCHER|KSU_MULTI_MANAGER_SUPPORT|KSU_TRACEPOINT_HOOK|KSU_MANUAL_HOOK|KSU_SUSFS) /d' \
+            "$OUT/config.effective.diff" > "$OUT/config.checked.diff"
+    else
+        sed '/^+KSU n$/d' \
+            "$OUT/config.effective.diff" > "$OUT/config.checked.diff"
+    fi
+
+    mv "$OUT/config.checked.diff" "$OUT/config.effective.diff"
+
     if [[ -s "$OUT/config.effective.diff" ]]; then
         cat "$OUT/config.effective.diff"
         die "Generated configuration differs from ROM baseline"
     fi
 
-    echo -e "${GREEN}PASS: ROM configuration matches${NC}"
+    echo -e "${GREEN}PASS: ROM configuration matches permitted build variant${NC}"
 else
     echo -e "${YELLOW}WARNING: No reference configuration available${NC}"
 fi
@@ -336,7 +401,13 @@ sha256sum "$IMAGE"
 # Automatically package flashable ZIP
 if "$PACKAGE"; then
     echo -e "${BLUE}Generating AnyKernel3 ZIP...${NC}"
-    ./pack-ak3.sh "$IMAGE"
+    BUILD_VARIANT=Vanilla
+
+    if "$KSU"; then
+        BUILD_VARIANT=BakaSU
+    fi
+
+    KERNEL_VARIANT="$BUILD_VARIANT" ./pack-ak3.sh "$IMAGE"
 fi
 
 END=$(date +%s)
