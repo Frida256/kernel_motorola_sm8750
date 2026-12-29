@@ -44,6 +44,36 @@ die() {
     exit 1
 }
 
+# Standalone cleanup command
+if [[ "${1:-}" == "--cleanup" ]]; then
+    [[ $# -eq 1 ]] || die "Cleanup must be run separately"
+
+    echo -e "${BLUE}===== EQUINOX CLEANUP =====${NC}"
+
+    # Back up flashable ZIPs, checksums and logs
+    if [[ -d "$OUT" ]]; then
+        BACKUP="$HOME/roadstr-work/kernel-backups/$(date +%Y%m%d-%H%M%S)"
+
+        mkdir -p "$BACKUP"
+
+        find "$OUT" -maxdepth 1 -type f \
+            \( -name '*.zip' -o -name '*.sha256' -o -name '*.log' \) \
+            -exec cp -a -t "$BACKUP" -- {} +
+
+        echo "Artifacts backed up to: $BACKUP"
+    fi
+
+    # Remove generated output and cached tools
+    rm -rf -- "$OUT" "$CLANG_DIR" "$KERNEL_DIR/.tools"
+
+    echo "Build output removed"
+    echo "Clang toolchain removed"
+    echo "Cached utilities removed"
+
+    echo -e "${GREEN}Cleanup completed successfully!${NC}"
+    exit 0
+fi
+
 # Parse arguments
 while (( $# )); do
     case "$1" in
@@ -69,6 +99,7 @@ while (( $# )); do
             echo "Usage: ./build.sh [OPTIONS]"
             echo
             echo "  --clean        Clean build"
+            echo "  --cleanup      Remove build output and cached tools, then exit"
             echo "  --config-only  Generate and verify configuration"
             echo "  --no-zip       Compile without packaging"
             echo "  --ksu          Enable BakaSU + SUSFS"
