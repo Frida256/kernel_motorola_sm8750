@@ -329,8 +329,106 @@ if "$CONFIG_ONLY"; then
     exit 0
 fi
 
-[[ -x pack-ak3.sh || "$PACKAGE" == false ]] ||
-    die "Missing executable pack-ak3.sh"
+# Package kernel using our pinned AnyKernel3 fork
+package_kernel() (
+    set -Eeuo pipefail
+
+    local image="$1"
+    local variant="$2"
+    local url="https://github.com/Frida256/AnyKernel3.git"
+    local cache="$KERNEL_DIR/.tools/AnyKernel3"
+    local ref stage version zip_path
+
+    for cmd in zip unzip; do
+        command -v "$cmd" >/dev/null ||
+            die "Missing packaging dependency: $cmd"
+    done
+
+    [[ -s anykernel3.ref ]] ||
+        die "Missing anykernel3.ref"
+
+    read -r ref < anykernel3.ref
+
+    [[ "$ref" =~ ^[0-9a-f]{40}$ ]] ||
+        die "Invalid AnyKernel3 revision"
+
+    echo -e "${BLUE}===== PACKAGING KERNEL =====${NC}"
+
+    # Validate ARM64 kernel Image
+    python3 - "$image" <<'IMG_CHECK'
+import sys
+
+with open(sys.argv[1], "rb") as f:
+    f.seek(56)
+    if f.read(4) != b"ARM\x64":
+        sys.exit("Invalid ARM64 kernel Image")
+
+print("PASS: ARM64 kernel Image verified")
+IMG_CHECK
+
+    # Clone our device-specific fork
+    if [[ ! -d "$cache/.git" ]]; then
+        git clone --depth=1 --no-checkout \
+            --branch roadstr-arm64 \
+            "$url" "$cache"
+    fi
+
+    [[ "$(git -C "$cache" remote get-url origin)" == "$url" ]] ||
+        die "Incorrect AnyKernel3 remote"
+
+    # Fetch pinned revision if missing
+    if ! git -C "$cache" cat-file -e "${ref}^{commit}" 2>/dev/null; then
+        git -C "$cache" fetch --depth=1 origin "$ref"
+    fi
+
+    stage="$(mktemp -d "$OUT/stage.XXXXXX")"
+    trap 'rm -rf -- "$stage"' EXIT
+
+    # Extract only the required installer files
+    git -C "$cache" archive "$ref" \
+        anykernel.sh META-INF tools LICENSE ARM64-TOOLS.sha256 |
+        tar -xf - -C "$stage"
+
+    # Verify bundled utilities
+    (
+        cd "$stage"
+        sha256sum -c ARM64-TOOLS.sha256
+    )
+
+    for tool in busybox magiskboot magiskpolicy; do
+        [[ -x "$stage/tools/$tool" ]] ||
+            die "Missing executable: $tool"
+
+        file "$stage/tools/$tool" |
+            grep -q 'ELF 64-bit.*ARM aarch64' ||
+            die "$tool is not ARM64"
+    done
+
+    cp "$image" "$stage/Image"
+
+    version="$(make -s -C "$KERNEL_DIR" kernelversion)"
+    zip_path="$OUT/Roadstr-${version}-${variant}-$(date +%Y%m%d-%H%M%S).zip"
+
+    [[ ! -e "$zip_path" ]] ||
+        die "ZIP already exists"
+
+    (
+        cd "$stage"
+
+        zip -qr9 package.zip \
+            Image anykernel.sh META-INF tools LICENSE
+    )
+
+    unzip -tq "$stage/package.zip"
+
+    mv "$stage/package.zip" "$zip_path"
+
+    sha256sum "$zip_path" > "$zip_path.sha256"
+
+    echo -e "${GREEN}===== PACKAGING SUCCESSFUL =====${NC}"
+    echo "AnyKernel3 revision: $ref"
+    ls -lh "$zip_path"
+)
 
 # Compile kernel and in-tree modules
 echo -e "${BLUE}===== BUILDING KERNEL =====${NC}"
@@ -407,7 +505,7 @@ if "$PACKAGE"; then
         BUILD_VARIANT=BakaSU
     fi
 
-    KERNEL_VARIANT="$BUILD_VARIANT" ./pack-ak3.sh "$IMAGE"
+    package_kernel "$IMAGE" "$BUILD_VARIANT"
 fi
 
 END=$(date +%s)
