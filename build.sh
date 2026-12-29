@@ -455,7 +455,21 @@ IMG_CHECK
     cp "$image" "$stage/Image"
 
     version="$(make -s -C "$KERNEL_DIR" kernelversion)"
-    zip_path="$OUT/Equinox-Roadstr-${version}-${variant}-$(date +%Y%m%d-%H%M%S).zip"
+    local suffix=""
+
+    case "$variant" in
+        Vanilla)
+            suffix=""
+            ;;
+        BakaSU|BakaSU-SUSFS)
+            suffix="-$variant"
+            ;;
+        *)
+            die "Unknown kernel variant: $variant"
+            ;;
+    esac
+
+    zip_path="$OUT/Equinox-Roadstr-${version}${suffix}-$(date +%Y%m%d-%H%M%S).zip"
 
     [[ ! -e "$zip_path" ]] ||
         die "ZIP already exists"
