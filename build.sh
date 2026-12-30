@@ -341,6 +341,14 @@ if [[ -f "$BASELINE_DIR/config" ]]; then
         "$OUT/config.effective.diff"
 
 
+    # Permit explicitly enabled roadstr power-efficient workqueues.
+    if grep -Fxq 'CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y' \
+        "$KERNEL_DIR/arch/arm64/configs/vendor/ext_config/moto-sun-roadstr.config" &&
+       grep -Fxq 'CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y' "$OUT/.config"; then
+        sed -i -E '/^[[:space:]]*WQ_POWER_EFFICIENT_DEFAULT n -> y$/d' \
+            "$OUT/config.effective.diff"
+    fi
+
     if [[ -s "$OUT/config.effective.diff" ]]; then
         cat "$OUT/config.effective.diff"
         die "Generated configuration differs from ROM baseline"
